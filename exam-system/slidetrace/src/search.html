@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SlideTrace · GPU 课件检索</title>
+  <style>
+    :root { color-scheme: light dark; font-family: system-ui, sans-serif; }
+    * { box-sizing: border-box; }
+    body { margin: 0; line-height: 1.6; }
+    main { max-width: 58rem; margin: 0 auto; padding: 3rem 1.25rem; }
+    h1 { font-size: clamp(2rem, 6vw, 3.5rem); line-height: 1.1; margin: 0 0 .75rem; }
+    p { margin: 0 0 1.25rem; }
+    form { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .7rem; }
+    label { font-size: .95rem; font-weight: 600; }
+    input, select, button { font: inherit; border-radius: .4rem; padding: .55rem .75rem; }
+    input { min-width: 0; width: 100%; }
+    select { max-width: 100%; }
+    .field { display: grid; gap: .25rem; }
+    .query { grid-column: span 2; }
+    button { cursor: pointer; }
+    .submit { align-self: end; background: #145d67; border: 1px solid #145d67; color: white; }
+    .example { font-size: .9rem; margin-top: .9rem; }
+    #summary { margin-top: 1.6rem; }
+    details { border: 1px solid #8a919488; border-radius: .5rem; padding: .7rem 1rem; margin: .6rem 0; }
+    summary { cursor: pointer; font-weight: 650; }
+    pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: .93rem; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>SlideTrace</h1>
+    <p>国科大《GPU 架构与编程》课件检索</p>
+    <form id="search" role="search">
+      <div class="field query">
+        <label for="query">课件关键词</label>
+        <input id="query" type="search" placeholder="例如 bank conflict、warp 或 __syncthreads()" required>
+      </div>
+      <div class="field">
+        <label for="source">文件范围</label>
+        <select id="source"><option value="">全部课件</option></select>
+      </div>
+      <button class="submit" type="submit">搜索</button>
+    </form>
+    <button class="example" id="example" type="button">试搜 bank conflict</button>
+    <p id="summary" role="status">输入关键词查找原始课件页面。</p>
+    <div id="results"></div>
+  </main>
+  <script type="application/json" id="slide-data">__SLIDETRACE_PAGES__</script>
+  <script>/* SLIDETRACE_SCRIPT */</script>
+</body>
+</html>

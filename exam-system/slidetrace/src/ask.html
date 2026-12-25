@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SlideTrace · 离线问答</title>
+  <style>
+    :root { color-scheme: light; font: 16px/1.6 system-ui,sans-serif; color: #1b3338; background: #f4f7f6; }
+    * { box-sizing: border-box; }
+    main { margin: 3rem auto; max-width: 66rem; padding: 0 1rem; }
+    header, .actions { display: flex; align-items: center; gap: .8rem; flex-wrap: wrap; }
+    header { justify-content: space-between; margin-bottom: 1.6rem; }
+    h1, h2, p { margin: 0; }
+    h1 { font-size: 2rem; letter-spacing: -.05em; }
+    h2 { font-size: 1.05rem; }
+    .sub, #status, small { color: #506469; font-size: .9rem; }
+    form, article, details { background: white; border: 1px solid #d6e1df; border-radius: .8rem; padding: 1.2rem; }
+    .fields { display: grid; grid-template-columns: 2fr 1fr 1fr 1.35fr; gap: .8rem; margin-bottom: 1rem; }
+    label { display: block; font-size: .9rem; font-weight: 550; min-width: 0; }
+    input, textarea, button, select { color: inherit; font: inherit; padding: .55rem .7rem; border: 1px solid #bccdca; border-radius: .4rem; background: white; }
+    textarea, input[type=number], select { width: 100%; margin-top: .3rem; font-weight: 400; }
+    textarea { resize: vertical; min-height: 9rem; font-size: 1rem; }
+    .actions, #status, article, details, img { margin-top: .8rem; }
+    button, summary { cursor: pointer; font-weight: 600; }
+    button:disabled { opacity: .55; cursor: wait; }
+    button[value=ask] { background: #115e59; border-color: #115e59; color: white; }
+    button, a { color: #115e59; }
+    #status { min-height: 1.5em; }
+    article { border-left: 4px solid #158878; }
+    details { padding: .8rem 1rem; }
+    pre, summary { white-space: pre-wrap; overflow-wrap: anywhere; }
+    pre { font: inherit; margin: .65rem 0; }
+    .preview { overflow: hidden; margin-top: .8rem; }
+    .preview img { width: 100%; display: block; margin: 0; }
+    a { margin-right: .75rem; }
+    @media (max-width: 680px) {
+      main { margin: 1.3rem auto; }
+      .fields { grid-template-columns: 1fr 1fr; }
+      .actions label { width: 100%; }
+    }
+  </style>
+  <script defer src="/ask.js"></script>
+</head>
+<body>
+<main>
+  <header>
+    <div><h1>SlideTrace</h1><p class="sub">国科大《GPU 架构与编程》 · 离线问答</p></div>
+    <small id="catalog"></small>
+  </header>
+  <form>
+    <div class="fields">
+      <label>课件<select id="source"><option value="">全部课件</option></select></label>
+      <label>PDF 页码<input id="page" type="number" min="1" placeholder="不限" disabled></label>
+      <label>页内位置<select id="half" disabled><option value="">整页</option><option>上半页</option><option>下半页</option></select></label>
+      <label>本机模型<select id="model" required></select></label>
+    </div>
+    <label>问题或关键词
+      <textarea id="question" rows="5" required maxlength="2400" placeholder="输入问题或粘贴完整的选择题，选项请从 A. 开始，每行一项。"></textarea>
+    </label>
+    <div class="actions">
+      <button type="submit" value="ask">查课件并回答</button>
+      <button type="submit" value="search">只检索</button>
+      <label><input type="checkbox" id="tools" checked> 启用公式与参数核对</label>
+    </div>
+  </form>
+  <p id="status" role="status"></p>
+  <article hidden><h2 id="mode"></h2><pre id="answer"></pre></article>
+  <section id="pages" aria-label="检索到的原页"></section>
+</main>
+</body>
+</html>

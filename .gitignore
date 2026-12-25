@@ -1,0 +1,29 @@
+# macOS & Python common ignores
+.DS_Store
+__pycache__/
+*.py[cod]
+*$py.class
+*.log
+
+# Virtual environments
+.venv/
+exam-system/.venv/
+venv/
+ENV/
+
+# Local model weights & runtimes (~20 GB, download via script)
+exam-system/models/
+
+# oMLX runtime caches, logs, and local state (~14 GB + local generated api_key)
+exam-system/data/omlx_cache/
+exam-system/data/omlx_state/
+
+# Pre-ingestion backup snapshots
+exam-system/data/*.orig.*
+
+# User-specific API token stores (never commit secrets)
+exam-system/配置/API Token.*
+
+# Course raw lecture PDF (>100 MB) & high-res slide image slices (~412 MB, regenerable locally)
+*.pdf
+exam-system/slides_26fall/images/

@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>GPU 架构与编程 · M6 离线双引擎考场工作台</title><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="katex/katex.min.css"><script defer src="katex/katex.min.js"></script><script defer src="calc.js"></script><script defer src="main.js"></script><script defer src="exam_pro.js"></script></head>
+<body><header><div class="wrap top">
+<div class="logo"><svg viewBox="0 0 38 38" width="34" height="34" fill="none" aria-hidden="true"><rect x="1" y="1" width="36" height="36" rx="9" fill="#0b766d"/><path d="M10 10h8v8h-8zm10 0h8v8h-8zm-10 10h8v8h-8z" fill="white"/><path fill="#7ae8c5" d="M20 20h8v8h-8z"/></svg>GPU 架构与编程 <span class="tag blue" style="margin-left:4px">26秋考场版</span></div>
+<nav><button data-mode="search" class="on">检索与解题</button><button data-mode="practice">真题与模拟练习</button><button data-mode="calc">公式计算器</button><button data-mode="videos">NVIDIA 专题</button></nav>
+<div class="right">
+<div class="engine-bar">
+  <span id="engineDot" class="eng-dot" title="本地推理引擎状态">●</span>
+  <select id="profileSelect" aria-label="切换本地推理引擎与思考档位" title="同一模型 Off / Medium 档零内存开销 0 秒切换">
+    <option value="INKLING_OFF">⚡ Inkling 2 Mini · 极速档 (Off)</option>
+    <option value="INKLING_MED">🧠 Inkling 2 Mini · 攻坚档 (Medium)</option>
+    <option value="QWEN_4B">🛡️ Qwen3-4B · 独立备胎</option>
+  </select>
+</div>
+<a id="settings" href="/settings?from=home" target="_blank" rel="noopener" title="在新标签页打开设置" hidden>设置</a><button id="stop" class="ghost">退出服务</button></div></div></header>
+<main class="wrap"><section id="recovery" class="panel" hidden><h2>备用检索</h2><p>请选择便携包中的 knowledge.sqlite3。这里可离线查资料、看原页和练习。要使用模型，请直接双击启动程序。</p><input type="file" id="pick" accept=".sqlite3,.db"></section>
+<section id="search">
+<div class="panel head"><div class="entry"><textarea id="q" rows="3" aria-label="输入题目或关键词" placeholder="粘贴或输入题干与 A、B、C、D 选项（也支持直接 Cmd+V 粘贴截图，或点下方按钮拍照/秒调代码母本）。按 Enter 检索+AI解答，Ctrl+Enter 仅检索资料"></textarea><div class="submit"><button type="button" class="primary" id="go" title="检索资料并解答。Ctrl + Enter 只查资料" aria-keyshortcuts="Enter Control+Enter">检索解答</button></div></div>
+
+<div class="pro-toolbar">
+  <div class="pro-group">
+    <button type="button" id="btnUploadImg" class="pro-btn" title="上传截图或照片进行离线 Apple Vision OCR + Inkling 多模态直读">🖼️ 传图识题</button>
+    <button type="button" id="btnCamera" class="pro-btn" title="调用本机摄像头拍纸质卷题目或代码（纯本地离线识别）">📷 拍照识题</button>
+    <input type="file" id="imgFileInput" accept="image/*" hidden>
+    <span id="imgAttachment" class="img-pill" hidden>
+      <img id="imgThumb" alt="附图预览">
+      <label class="vlm-chk"><input type="checkbox" id="useVlmImg" checked> 原图直传 Inkling 视觉</label>
+      <button type="button" id="ocrToQ" class="mini-btn">OCR→题干</button>
+      <button type="button" id="ocrToCtx" class="mini-btn">OCR→代码框</button>
+      <button type="button" id="clearImg" class="mini-btn danger" title="移除附图">×</button>
+    </span>
+  </div>
+  <div class="pro-tpl-search">
+    <input type="search" id="tplInput" placeholder="⚡ 纸质卷免手敲：输 1~2 词秒调原代码 (如 PictureKernel / softmax / prim_func / Gelu / stackKernel)..." autocomplete="off">
+    <div id="tplDropdown" class="tpl-dropdown" hidden></div>
+  </div>
+</div>
+
+<details id="ctxWrap" class="ctxbox"><summary>公共代码 / 背景材料 <span id="ctxStat" class="tag" hidden></span><small class="muted">（同一段程序配多道小题时放此处，oMLX Paged KV Cache 自动前缀复用加速；纸质卷用上方搜索框一键填入后改数字即可）</small></summary><textarea id="sharedCtx" rows="5" class="code" aria-label="公共代码或背景材料" placeholder="粘贴或通过上方「免手敲代码秒调」一键填入多道小题共用的 CUDA / HIP / Ascend C / Triton / TileLang 代码；若卷面参数有改动，直接在此修改对应数字即可"></textarea><div class="line tight"><button type="button" id="clearCtx">清空公共代码</button><small class="muted">换新大题时请记得清空。</small></div></details>
+<div id="samples" class="line"><span>高频直达</span><button data-query="TileLang prim_func">TileLang</button><button data-query="stackKernel 收敛点">SIMT栈收敛点</button><button data-query="softmax_kernel next_power_of_2">Triton Softmax</button><button data-query="KernelGelu inQueueX">Ascend C</button><button data-query="线程块压缩 TBC DWF">TBC与DWF</button><button data-query="总复习">26秋总复习</button><span class="tip">Enter 解答 · Ctrl+Enter 仅查库 · / 聚焦</span></div>
+</div>
+<div class="filters"><div id="tabs"></div><select id="chapter" aria-label="按章节筛选"></select></div>
+<div id="judgment" hidden></div><div class="results"><aside class="panel"><div class="apart sub"><b id="count">资料</b><small id="range"></small></div><div id="list"></div><div class="apart" id="pages"><button id="prev">上一组</button><button id="next">下一组</button></div></aside><article class="panel" id="detail">正在打开知识库…</article></div></section>
+<section id="videos" hidden></section><section id="practice" hidden></section><section id="calc" hidden></section>
+<p id="summary"></p></main>
+<dialog id="zoom"><div class="apart"><b>原版讲义幻灯片高清原图 · 点击图片切换原始尺寸</b><button data-close="zoom">关闭 ×</button></div><div class="scroll"><img id="large" alt="资料原图"></div></dialog>
+<dialog id="camModal">
+  <div class="apart"><b>📷 纸质卷离线拍照识题（Apple Vision + Inkling VLM）</b><button type="button" id="closeCam">关闭 ×</button></div>
+  <div style="margin:10px 0;text-align:center"><video id="camVideo" autoplay playsinline style="max-width:100%;max-height:58vh;border-radius:10px;background:#000"></video></div>
+  <div class="line" style="justify-content:center">
+    <button type="button" class="primary" id="snapToQ">拍照 → 识别进题干框</button>
+    <button type="button" id="snapToCtx">拍照 → 识别进公共代码框</button>
+  </div>
+</dialog>
+<dialog id="confirm"><h2 id="ctitle"></h2><p id="cbody"></p><div class="line"><button class="primary" id="yes">确认</button><button data-close="confirm">取消</button></div></dialog><div id="toast" hidden role="status"></div>
+</body></html>
