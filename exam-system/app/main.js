@@ -227,6 +227,7 @@ function finalLine(text){
 }
 function routeBadge(route){
  const map={
+  direct_rule:['⚙️ Python 确定性公式/代码秒算',''],
   inkling_off:['⚡ Inkling 2 Mini · 极速','blue'],
   inkling_med:['🧠 Inkling 2 Mini · 深度思考',''],
   qwen4b:['🛡️ Qwen3-4B · 独立备胎','gray'],

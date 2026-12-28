@@ -480,6 +480,14 @@ def search_templates(query: str, limit: int = 16) -> list[dict]:
 def run_vision_ocr(image_data_url: str) -> str:
     """Run native macOS Apple Vision offline OCR binary on a base64 data URI image."""
     if not VISION_OCR_BIN.is_file():
+        swift_src = ROOT / "scripts" / "vision_ocr.swift"
+        if sys.platform == "darwin" and swift_src.is_file() and Path("/usr/bin/swiftc").is_file():
+            try:
+                VISION_OCR_BIN.parent.mkdir(parents=True, exist_ok=True)
+                subprocess.run(["/usr/bin/swiftc", "-O", str(swift_src), "-o", str(VISION_OCR_BIN)], check=True, capture_output=True, timeout=60)
+            except Exception:
+                pass
+    if not VISION_OCR_BIN.is_file():
         raise RuntimeError("未找到本机 Apple Vision OCR 组件 (vision-ocr)。")
     if not image_data_url or "," not in image_data_url:
         raise ValueError("图片数据格式无效。")

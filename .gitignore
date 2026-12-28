@@ -17,6 +17,7 @@ exam-system/models/
 # oMLX runtime caches, logs, and local state (~14 GB + local generated api_key)
 exam-system/data/omlx_cache/
 exam-system/data/omlx_state/
+exam-system/data/batch_sessions/
 
 # Pre-ingestion backup snapshots
 exam-system/data/*.orig.*

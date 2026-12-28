@@ -2,7 +2,7 @@ from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 import os,sys,threading,secrets,socket,hashlib,re,json,ctypes,subprocess,webbrowser
 from urllib.parse import urlsplit,parse_qs
 from pathlib import Path
-import search,engine,providers,answers,choice_output,exam_pro
+import search,engine,providers,answers,choice_output,exam_pro,batch_exam
 root=engine.root
 host=engine.host
 instance=''
@@ -28,7 +28,8 @@ class Handler(BaseHTTPRequestHandler):
    url=urlsplit(self.path);path=url.path
    if self.command=='POST':
     n=int(self.headers.get('Content-Length',0))
-    if not 0<n<25000000 or not self.headers.get('Content-Type','').startswith('application/json'):return self.send({},status=400)
+    max_body=135000000 if path=='/api/batch/add_file' else 25000000
+    if not 0<n<max_body or not self.headers.get('Content-Type','').startswith('application/json'):return self.send({},status=400)
     d=json.loads(self.rfile.read(n))
    else:d={k:v[0] for k,v in parse_qs(url.query).items()}
    if path=='/favicon.ico':return self.send(b'','image/x-icon',204)
@@ -54,6 +55,67 @@ class Handler(BaseHTTPRequestHandler):
    if path=='/api/past_match':return self.send(dict(matches=exam_pro.match_past_exam(d.get('q',''),search)))
    if path=='/api/exam_profile' and self.command=='POST':return self.send(exam_pro.set_selected_profile(d.get('profile','')))
    if path=='/api/ocr' and self.command=='POST':return self.send(dict(ok=True,text=exam_pro.run_vision_ocr(d.get('image',''))))
+   if path=='/api/batch/page_img' and self.command=='GET':
+    try:
+     return self.send(batch_exam.get_page_image_bytes(d.get('batch_id',''),d.get('file','')),'image/jpeg')
+    except FileNotFoundError:
+     return self.send({},status=404)
+   if path=='/api/batch/status' and self.command=='GET':
+    return self.send(answers.batch_snapshot(d.get('batch_id','')))
+   if path=='/api/batch/init' and self.command=='POST':
+    return self.send(batch_exam.create_session())
+   if path=='/api/batch/add_file' and self.command=='POST':
+    return self.send(batch_exam.add_files_to_session(d.get('batch_id',''),d.get('files') or []))
+   if path=='/api/batch/delete_page' and self.command=='POST':
+    return self.send(batch_exam.delete_page(d.get('batch_id',''),int(d.get('page_num',0))))
+   if path=='/api/batch/parse' and self.command=='POST':
+    raw_txt=str(d.get('raw_text','')).strip()
+    if raw_txt:
+     return self.send(batch_exam.parse_exam_to_items(pages=None,raw_text=raw_txt,search_module=search))
+    sess=batch_exam.get_session(d.get('batch_id',''))
+    return self.send(batch_exam.parse_exam_to_items(pages=sess.get('pages') or [],search_module=search))
+   if path=='/api/batch/prioritize' and self.command=='POST':
+    return self.send(answers.prioritize(str(d.get('id','')),str(d.get('batch_id',''))))
+   if path=='/api/batch/cancel' and self.command=='POST':
+    return self.send(answers.cancel_batch(str(d.get('batch_id',''))))
+   if path=='/api/batch/rerun_one' and self.command=='POST':
+    return self.send(answers.rerun_in_place(str(d.get('id','')),str(d.get('profile','INKLING_MED'))))
+   if path=='/api/batch/submit' and self.command=='POST':
+    items_in=[x for x in (d.get('questions') or []) if isinstance(x,dict) and x.get('enabled',True) is not False and str(x.get('text','')).strip()]
+    if not items_in:raise ValueError('请至少勾选一道需要解答的题目。')
+    if len(items_in)>160:raise ValueError('单批最多提交 160 道题，请分批提交。')
+    src_batch_id=str(d.get('batch_id','')).strip()
+    profile=str(d.get('profile','')).strip()
+    force_llm=bool(d.get('force_llm'))
+    group_map={str(g.get('group_id','')):str(g.get('code','')).strip() for g in (d.get('groups') or []) if isinstance(g,dict) and g.get('group_id')}
+    run_batch_id='b_'+secrets.token_hex(8)
+    selection=providers.offline_settings()
+    for idx_q,it in enumerate(items_in,start=1):
+     q_txt=str(it.get('text','')).strip()
+     gid=str(it.get('group_id','')).strip()
+     sh_ctx=group_map.get(gid,'')
+     attach_img=bool(it.get('attach_page_image'))
+     prim_page=int(it.get('primary_page') or (it['pages'][0] if it.get('pages') else 1))
+     img_data=batch_exam.get_page_data_url(src_batch_id,prim_page) if (attach_img and src_batch_id) else ''
+     q_label=str(it.get('label') or idx_q).strip()
+     pg_list=it.get('pages') or ([prim_page] if prim_page else [])
+     pg_str=('P'+str(pg_list[0])) if len(pg_list)==1 else (f"P{pg_list[0]}-P{pg_list[-1]}" if pg_list else '')
+     past_obj=it.get('past_match')
+     if not past_obj:
+      pms=exam_pro.match_past_exam(q_txt,search)
+      past_obj=pms[0] if pms else None
+     past_json=json.dumps(past_obj,ensure_ascii=False) if past_obj else ''
+     force=force_llm or bool(sh_ctx) or bool(img_data) or choice_output.explicit_coding(q_txt)
+     ctx=question_context(q_txt,0,sh_ctx,brief=False,max_refs=10)
+     if sh_ctx:ctx['shared_ctx']=sh_ctx
+     if img_data:ctx['image_data']=img_data
+     if profile:ctx['profile']=profile
+     if not ctx.get('context'):ctx['context']='未检索到直接依据，请标明不确定。'
+     if ctx.get('rule') and not force:
+      answers.add_direct_done(q_txt,ctx['rule'],ctx,chapter=0,batch_id=run_batch_id,q_label=q_label,pages=pg_str,past_hint=past_json)
+     else:
+      answers.add(q_txt,ctx,chapter=0,selection=selection,batch_id=run_batch_id,q_label=q_label,pages=pg_str,past_hint=past_json)
+    return self.send(answers.batch_snapshot(run_batch_id))
    if path=='/api/search':
     res=search.query(d)
     if d.get('q','').strip() and int(d.get('offset',0))==0:

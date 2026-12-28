@@ -288,6 +288,8 @@ def patch_engine_8k_gpu(exe_path: Path, vk_device, backend: str = "", vram_mib: 
 
     def generate_rag_8k(d, q, context, notify=None, conf=None):
         conf = conf or providers.current()
+        if len(q) > 6500:
+            q = q[:6500] + "\n（单题超长部分已截断；多页整卷请使用「整卷/多页批量拆题」功能逐题解答）"
         spec = choice_output.question(q, d.get("spec"))
 
         if not engine.lock.acquire(False):
@@ -300,6 +302,8 @@ def patch_engine_8k_gpu(exe_path: Path, vk_device, backend: str = "", vram_mib: 
             proof = tool.get("proof", "") if tool else ""
             verified = tool.get("pick", "") if tool else ""
             shared_ctx = (d.get("shared_ctx") or "").strip()
+            if len(shared_ctx) > 12000:
+                shared_ctx = shared_ctx[:12000]
             shared_prefix = (f"【公共代码/背景材料】\n{shared_ctx}\n\n") if shared_ctx else ""
 
             # ---- Tier 1 (Antigravity / Codex) & Tier 2 (DeepSeek) Online Route ----

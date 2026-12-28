@@ -19,9 +19,10 @@
 
 <div class="pro-toolbar">
   <div class="pro-group">
-    <button type="button" id="btnUploadImg" class="pro-btn" title="上传截图或照片进行离线 Apple Vision OCR + Inkling 多模态直读">🖼️ 传图识题</button>
+    <button type="button" id="btnBatchExam" class="pro-btn batch-entry-btn" title="上传 30 页试卷多张照片 / 整份 PDF / 连续翻页连拍 → 离线自动拆题挂载公共代码 → 单题独立上下文排队解答（绝不撑爆上下文）">📚 整卷/多页批量解题</button>
+    <button type="button" id="btnUploadImg" class="pro-btn" title="上传截图或照片进行离线 Apple Vision OCR + Inkling 多模态直读（选多张图或 PDF 自动进入整卷批量拆题）">🖼️ 传图识题</button>
     <button type="button" id="btnCamera" class="pro-btn" title="调用本机摄像头拍纸质卷题目或代码（纯本地离线识别）">📷 拍照识题</button>
-    <input type="file" id="imgFileInput" accept="image/*" hidden>
+    <input type="file" id="imgFileInput" accept="image/*,.pdf,.heic,.heif" multiple hidden>
     <span id="imgAttachment" class="img-pill" hidden>
       <img id="imgThumb" alt="附图预览">
       <label class="vlm-chk"><input type="checkbox" id="useVlmImg" checked> 原图直传 Inkling 视觉</label>
@@ -35,11 +36,16 @@
     <div id="tplDropdown" class="tpl-dropdown" hidden></div>
   </div>
 </div>
+<div id="multiPasteTip" class="multi-paste-tip" hidden>
+  <span>💡 检测到输入框内包含多道题目/长篇文本，单次混传会稀释检索并占满上下文：</span>
+  <button type="button" id="btnSplitPasted" class="primary mini-btn">📚 一键拆分为独立单题批量排队解答</button>
+</div>
 
 <details id="ctxWrap" class="ctxbox"><summary>公共代码 / 背景材料 <span id="ctxStat" class="tag" hidden></span><small class="muted">（同一段程序配多道小题时放此处，oMLX Paged KV Cache 自动前缀复用加速；纸质卷用上方搜索框一键填入后改数字即可）</small></summary><textarea id="sharedCtx" rows="5" class="code" aria-label="公共代码或背景材料" placeholder="粘贴或通过上方「免手敲代码秒调」一键填入多道小题共用的 CUDA / HIP / Ascend C / Triton / TileLang 代码；若卷面参数有改动，直接在此修改对应数字即可"></textarea><div class="line tight"><button type="button" id="clearCtx">清空公共代码</button><small class="muted">换新大题时请记得清空。</small></div></details>
 <div id="samples" class="line"><span>高频直达</span><button data-query="TileLang prim_func">TileLang</button><button data-query="stackKernel 收敛点">SIMT栈收敛点</button><button data-query="softmax_kernel next_power_of_2">Triton Softmax</button><button data-query="KernelGelu inQueueX">Ascend C</button><button data-query="线程块压缩 TBC DWF">TBC与DWF</button><button data-query="总复习">26秋总复习</button><span class="tip">Enter 解答 · Ctrl+Enter 仅查库 · / 聚焦</span></div>
 </div>
 <div class="filters"><div id="tabs"></div><select id="chapter" aria-label="按章节筛选"></select></div>
+<section id="batchBoard" class="panel batch-board" hidden></section>
 <div id="judgment" hidden></div><div class="results"><aside class="panel"><div class="apart sub"><b id="count">资料</b><small id="range"></small></div><div id="list"></div><div class="apart" id="pages"><button id="prev">上一组</button><button id="next">下一组</button></div></aside><article class="panel" id="detail">正在打开知识库…</article></div></section>
 <section id="videos" hidden></section><section id="practice" hidden></section><section id="calc" hidden></section>
 <p id="summary"></p></main>
@@ -50,6 +56,81 @@
   <div class="line" style="justify-content:center">
     <button type="button" class="primary" id="snapToQ">拍照 → 识别进题干框</button>
     <button type="button" id="snapToCtx">拍照 → 识别进公共代码框</button>
+  </div>
+</dialog>
+<dialog id="batchModal">
+  <div class="apart batch-modal-head">
+    <div>
+      <b>📚 30 页纸质卷 · 离线整卷拆题与独立上下文排队工作台</b>
+      <div class="muted">先走本机 Apple Vision 零显存逐页识图 → 自动跨页拼题 &amp; 挂载公共代码 → 每题独立 ~3K 上下文串行验算（满血保留 RAG + 12 类公式验算器 + 多选二阶段复核）</div>
+    </div>
+    <button type="button" id="closeBatchModal">关闭 ×</button>
+  </div>
+
+  <div class="batch-import-bar">
+    <div class="line">
+      <button type="button" class="primary" id="btnBatchFiles">📂 选择多张试卷照片 / 整份 PDF</button>
+      <input type="file" id="batchFileInput" accept="image/*,.pdf,.heic,.heif" multiple hidden>
+      <button type="button" id="btnBatchCamToggle">📷 连续翻页连拍</button>
+      <button type="button" id="btnBatchTextToggle">📝 粘贴整卷文本拆题</button>
+      <button type="button" id="btnBatchReset" class="mini-btn danger" hidden>清空已传页</button>
+      <span id="batchOcrProgress" class="batch-ocr-stat">尚未导入试卷页</span>
+    </div>
+
+    <div id="batchCamBox" class="batch-cam-box" hidden>
+      <video id="batchCamVideo" autoplay playsinline></video>
+      <div class="line" style="justify-content:center;margin-top:8px">
+        <button type="button" class="primary" id="btnBatchSnap">📸 拍下当前页并继续翻页 (Space)</button>
+        <button type="button" id="btnBatchCamStop">收起摄像头</button>
+      </div>
+    </div>
+
+    <div id="batchRawBox" class="batch-raw-box" hidden>
+      <textarea id="batchRawText" rows="6" placeholder="可直接粘贴整套试卷或多页题库文本（含公共代码与多道选择题/主观题），点击下方「自动拆题 &amp; 绑定公共代码」即可…"></textarea>
+    </div>
+
+    <div id="batchPagesStrip" class="batch-pages-strip" hidden></div>
+
+    <div class="apart" style="margin-top:10px">
+      <small class="muted">支持一次选中 30+ 张照片（自动按文件名数字序排列，兼容 JPG / PNG / iPhone HEIC）或整份扫描/文字版 PDF。</small>
+      <button type="button" class="primary" id="btnRunSplit" disabled>✂️ 自动拆题 &amp; 绑定公共代码 →</button>
+    </div>
+  </div>
+
+  <div id="batchReviewWrap" class="batch-review-wrap" hidden>
+    <div id="batchSplitSummary" class="batch-split-summary"></div>
+    <details id="batchGroupsPanel" class="batch-groups-panel" open>
+      <summary>🧩 识别到的公共代码 / 题组材料 <span id="batchGroupCountBadge" class="tag blue">0 组</span> <small class="muted">（同一组连续小题自动命中 oMLX Paged KV Cache 前缀复用；可一键对齐干净母本或调整题号范围）</small></summary>
+      <div id="batchGroupsList" class="batch-groups-list"></div>
+      <div style="margin-top:8px"><button type="button" id="btnAddCustomGroup" class="mini-btn">+ 手动新增一组公共代码</button></div>
+    </details>
+
+    <div class="apart" style="margin:10px 0 6px">
+      <div class="line">
+        <b>📋 独立单题队列清单</b>
+        <button type="button" id="btnSelectAllQ" class="mini-btn">全选</button>
+        <button type="button" id="btnSelectUnmatchedQ" class="mini-btn" title="仅勾选未命中往年原题的新题">仅选非原题</button>
+      </div>
+      <small class="muted">仅含架构图/控制流图的题目需勾选「🖼️ 附原图」直传视觉；纯文字与代码题保持不附图可走确定性代码验算器，速度更快且更准。</small>
+    </div>
+    <div id="batchQuestionsList" class="batch-q-list"></div>
+
+    <div class="apart batch-launch-bar">
+      <div class="line">
+        <label style="margin:0;display:inline-flex;align-items:center;gap:6px;font-size:13.5px">
+          首轮批量档位：
+          <select id="batchProfileSelect">
+            <option value="INKLING_OFF">⚡ Inkling 2 Mini · 极速档 (Off · ~8秒/题 推荐首轮扫卷)</option>
+            <option value="INKLING_MED">🧠 Inkling 2 Mini · 攻坚档 (Medium · 深度推演)</option>
+            <option value="QWEN_4B">🛡️ Qwen3-4B · 独立备胎 (超省电)</option>
+          </select>
+        </label>
+        <label style="margin:0;display:inline-flex;align-items:center;gap:5px;font-size:13px;cursor:pointer">
+          <input type="checkbox" id="batchForceLlm"> 跳过公式秒算，全部强制走大模型生成解析
+        </label>
+      </div>
+      <button type="button" class="primary" id="btnSubmitBatch">🚀 启动后台独立上下文逐题解答</button>
+    </div>
   </div>
 </dialog>
 <dialog id="confirm"><h2 id="ctitle"></h2><p id="cbody"></p><div class="line"><button class="primary" id="yes">确认</button><button data-close="confirm">取消</button></div></dialog><div id="toast" hidden role="status"></div>
