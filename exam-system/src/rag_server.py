@@ -541,6 +541,7 @@ def patch_engine_8k_gpu(exe_path: Path, vk_device, backend: str = "", vram_mib: 
                 limit = 1800 if (spec and spec.multi) else 1500
             else:
                 limit = 1050 if (spec and spec.multi) else 900
+            unlimit_tokens = bool(d.get("unlimit_tokens"))
             cur_ctx = context
 
             def run_once(cur_prompt, allow_tool_hide):
@@ -564,6 +565,7 @@ def patch_engine_8k_gpu(exe_path: Path, vk_device, backend: str = "", vram_mib: 
                             max_tokens=limit,
                             image_data_url=image_data,
                             notify=emit,
+                            unlimit_tokens=unlimit_tokens,
                         )
                         rep = out["content"].strip()
                         return u_msg, {}, out, rep
@@ -578,16 +580,19 @@ def patch_engine_8k_gpu(exe_path: Path, vk_device, backend: str = "", vram_mib: 
                             notify(dict(route=d["route"]))
                         engine.start()
 
+                eff_llama_limit = min(max(limit, 4096), max(1200, CTX_SIZE - 2048)) if unlimit_tokens else limit
                 txt = build_txt(cur_ctx, cur_prompt)
-                if len(txt.encode("utf8")) + limit + 72 > CTX_SIZE:
-                    while len(engine.call(engine.port, "/tokenize", dict(content=txt, add_special=True))["tokens"]) + limit + 72 > CTX_SIZE:
+                if len(txt.encode("utf8")) + eff_llama_limit + 72 > CTX_SIZE:
+                    while len(engine.call(engine.port, "/tokenize", dict(content=txt, add_special=True))["tokens"]) + eff_llama_limit + 72 > CTX_SIZE:
                         if len(cur_ctx) < 200:
                             raise ValueError("题面或公共代码过长，请适当缩短后重试（或加 --ctx 16384）。")
                         cur_ctx = cur_ctx[: max(200, len(cur_ctx) - 400)]
                         txt = build_txt(cur_ctx, cur_prompt)
 
-                data = dict(prompt=txt, n_predict=limit, temperature=0, cache_prompt=True, stop=["<|im_end|>", "<|im_start|>"])
+                data = dict(prompt=txt, n_predict=eff_llama_limit, temperature=0, cache_prompt=True, stop=["<|im_end|>", "<|im_start|>"])
                 out = engine.streamed(data, emit) if emit else engine.call(engine.port, "/completion", data)
+                if isinstance(out, dict):
+                    out.setdefault("max_tokens", eff_llama_limit)
                 rep = out["content"]
                 if "</think>" in rep:
                     rep = rep.split("</think>")[-1]
@@ -624,10 +629,30 @@ def patch_engine_8k_gpu(exe_path: Path, vk_device, backend: str = "", vram_mib: 
                         continue
                 break
 
+            hit_limit = bool(isinstance(out, dict) and (out.get("stopped_limit") or out.get("stop_type") == "limit"))
+            used_max_tok = int((out.get("max_tokens") if isinstance(out, dict) else 0) or limit)
+            think_chars = int((out.get("reasoning_chars") if isinstance(out, dict) else 0) or 0)
+            d["token_limited"] = hit_limit
+            d["used_max_tokens"] = used_max_tok
+            if notify and hit_limit:
+                notify(dict(token_limited=True, max_tokens=used_max_tok))
+
             if tool and reply.startswith("GEMM "):
                 return "矩阵工具未得到可核实的完整答复，请核对题意。" + ("\n最终答案 待核对" if choice else "")
             if not choice:
-                return choice_output.open_answer(reply, q)
+                ans_open = choice_output.open_answer(reply, q)
+                if hit_limit:
+                    if ans_open.strip():
+                        return (
+                            f"{ans_open.strip()}\n\n"
+                            f"> ⚠️ **已触及当前档位 Token 上限（{used_max_tok} tokens）**，回答可能未完全收尾，建议第二轮点击上方按钮放开上限或切换攻坚档重跑。"
+                        )
+                    think_tip = f"（内部思考已推演约 {think_chars} 字）" if think_chars else ""
+                    return (
+                        f"⚠️ 本题推导步骤较长{think_tip}，已触及当前档位 Token 上限（{used_max_tok} tokens），尚未输出正文。"
+                        "请点击上方按钮在第二轮放开上限或切换攻坚档重跑。"
+                    )
+                return ans_open
             if spec and spec.multi:
                 parsed_mc = _parse_multi_verdicts(reply, spec)
                 if parsed_mc:
@@ -717,10 +742,25 @@ def patch_engine_8k_gpu(exe_path: Path, vk_device, backend: str = "", vram_mib: 
                         return mc_norm
             result, error = choice_output.normalize(reply, spec)
             if verified and (error or not result.endswith("最终答案 " + verified)):
+                d["token_limited"] = False
                 return "矩阵验算已校正模型选项。\n" + proof + "\n最终答案 " + verified
             if not error:
                 return result
-            if use_omlx and spec:
+            if hit_limit:
+                # Never blind-guess A / AB when output hit the token ceiling! Flag explicitly for Pass-2 rerun.
+                if reply.strip():
+                    return (
+                        f"{reply.strip()}\n\n"
+                        f"（⚠️ 已触及当前档位 Token 上限 {used_max_tok} tokens，推导在此截断；为避免盲猜误导，系统未自动凑选项，请在第二轮点击「攻坚档 + 放开上限」或「仅放开上限」重跑本题。）\n"
+                        "最终答案 待核对"
+                    )
+                think_tip = f"（内部思考已推演约 {think_chars} 字）" if think_chars else ""
+                return (
+                    f"⚠️ 本题内部推导较长{think_tip}，已触及当前档位 Token 上限（{used_max_tok} tokens），尚未进入最终结论输出。\n"
+                    "为避免盲猜误导，已标记为待二轮重跑——请点击上方按钮使用「🧠 攻坚档 + 放开上限 (8K)」或「🔓 极速档 · 仅放开上限 (8K)」重做本题。\n"
+                    "最终答案 待核对"
+                )
+            if use_omlx and spec and len(reply.strip()) >= 20:
                 try:
                     rep_schema = {
                         "type": "object",
@@ -729,8 +769,8 @@ def patch_engine_8k_gpu(exe_path: Path, vk_device, backend: str = "", vram_mib: 
                         "additionalProperties": False,
                     }
                     rj, _ = exam_pro.OMLX.chat_json_schema(
-                        "从下方你自己的分析结论中提取最终选中的大写选项字母（连写，不要空格或标点）。",
-                        f"原题要求：{'多选' if spec.multi else '单选（仅1个字母）'}。\n分析正文：\n{reply[-1200:]}",
+                        "根据下方题目选项与模型自己的完整分析结论，提取分析结论所明确指向的最终大写选项字母（连写，不要空格或标点）。",
+                        f"原题与选项：\n{q}\n\n原题要求：{'多选' if spec.multi else '单选（仅1个字母）'}。\n已完成的分析正文：\n{reply[-1500:]}",
                         rep_schema,
                         max_tokens=32,
                     )
@@ -741,7 +781,7 @@ def patch_engine_8k_gpu(exe_path: Path, vk_device, backend: str = "", vram_mib: 
                             return val_o
                 except Exception:
                     pass
-            else:
+            elif not use_omlx:
                 checked = engine.repair_choice(result, spec, txt, data)
                 if checked:
                     return checked

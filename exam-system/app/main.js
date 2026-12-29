@@ -45,7 +45,7 @@ function view(next){
 }
 function tabs(){let types=['','真题','课件','考点','作业','2025','2023','复习','核对','收藏'];if(!file)types.push('检索');
  $('tabs').innerHTML=types.map(k=>'<button data-tab="'+k+'" class="'+(kind===k?'on':'')+'">'+(k||'全部')+'</button>').join('')}
-function hit(v){return '<button class="hit '+(active===v.id?'active':'')+'" data-id="'+esc(v.id)+'"><strong>'+esc(v.title)+'</strong>'+tag(v)+'<small>'+esc(label(v))+'</small>'+(v.flag?' '+badge('核对','gold'):'')+'</button>'}
+function hit(v){return '<button class="hit '+(active===v.id?'active':'')+'" data-id="'+esc(v.id)+'"><strong>'+esc(v.title)+'</strong>'+tag(v)+'<small>'+esc(label(v))+'</small>'+(v.tokenLimited?' '+badge('⚠️超限','warn-strong'):'')+(v.flag?' '+badge('核对','gold'):'')+'</button>'}
 // A tab can opt into bringing its old answers across a live upgrade.
 // Read only question and answer text. Do not submit these records as new tasks.
 const restored=(()=>{
@@ -58,7 +58,7 @@ const restored=(()=>{
  }catch{return []}
 })();
 function showList(){
- const matching=historyList.concat(restored).filter(x=>!last||x.q===last||x.q.toLowerCase().includes(last.toLowerCase())||x.answer?.toLowerCase().includes(last.toLowerCase())).map(x=>({id:'@'+x.id,title:x.q,kind:'检索',state:x.state}));
+ const matching=historyList.concat(restored).filter(x=>!last||x.q===last||x.q.toLowerCase().includes(last.toLowerCase())||x.answer?.toLowerCase().includes(last.toLowerCase())).map(x=>({id:'@'+x.id,title:x.q,kind:'检索',state:x.state,tokenLimited:Boolean(x.tokenLimited)}));
  let a=kind==='检索'?matching:questions.slice();
  if(kind!=='检索'&&off===0&&last&&matching.length){const h=matching.find(x=>x.title===last);if(h)a.splice(Math.min(2,a.length),0,h)}
  $('list').innerHTML=a.map(hit).join('')||'<p class="panel muted">没有匹配项。可缩短题干或清除筛选。</p>';
@@ -221,9 +221,10 @@ function renderRich(raw){
  return '<div class="md-body">'+out.join('')+'</div>'
 }
 function finalLine(text){
- let m=text.match(/(?:^|\n)最终答案[ \t：:]*([A-H]+)[ \t。]*$/);
+ let m=text.match(/(?:^|\n)最终答案[ \t：:]*([A-H]+|待核对)[ \t。]*$/);
  if(!m)return renderRich(text);
- return renderRich(text.slice(0,m.index).trim())+'<div class="pickline">最终答案 <strong>'+esc(m[1])+'</strong></div>'
+ const pending=m[1]==='待核对';
+ return renderRich(text.slice(0,m.index).trim())+'<div class="pickline'+(pending?' warn':'')+'">最终答案 <strong>'+esc(pending?'待二轮重跑 / 待核对':m[1])+'</strong></div>'
 }
 function routeBadge(route){
  const map={
@@ -258,7 +259,10 @@ function runningHint(route){
 }
 function renderAnswer(v){
  if(!v)return;
- $('detail').innerHTML=badge('解答','blue')+routeBadge(v.route)+'<h2>'+esc(v.q)+'</h2>'+finalLine(v.answer||({failed:'未生成答案',cancelled:'已取消',running:runningHint(v.route),waiting:'任务已排队…'}[v.state]||''))+(v.state==='running'||v.state==='waiting'?'<button class="space" data-cancel="'+v.id+'">停止解答</button>':'')+(v.sources||[]).filter(x=>x.study_note).map(x=>'<div class="explain"><b>复习笔记</b>　'+button(x.id,'查看出处')+'<p>'+esc(x.study_note)+'</p></div>').join('')+'<div class="source"><h3>送入模型的资料</h3>'+refs(v.sources)+'<p class="muted">模型读取文字摘录。图题请补充控制流、掩码或代码，遇到矛盾请核对原页。</p></div>'
+ const isLim=v.state==='done'&&Boolean(v.tokenLimited);
+ const limBanner=isLim?'<div class="limit-alert"><div><b>⚠️ 本题已触及当前档位 Token 上限</b>：系统已拦截盲猜并保留现场，建议在第二轮放开 Token 限制（8K）或直接切换攻坚档深度重跑（0 秒切档、自动复用检索上下文）：</div><div class="line tight" style="margin-top:8px"><button type="button" class="primary" data-rerun="'+esc(v.id)+'" data-rprof="INKLING_MED">🧠 二轮推荐：攻坚档 + 放开上限 (8K) 重跑</button><button type="button" data-rerun="'+esc(v.id)+'" data-rprof="INKLING_OFF">🔓 极速档 · 仅放开上限 (8K) 重跑</button></div></div>':'';
+ const rerunFoot=(!isLim&&v.state==='done'&&v.route!=='direct_rule')?'<div class="line tight" style="margin:10px 0"><button type="button" class="mini-btn" data-rerun="'+esc(v.id)+'" data-rprof="INKLING_MED" title="使用 Inkling 2 Mini 攻坚档 (Medium) + 8192 Token 上限对本题做第二轮深度复核">🧠 二轮攻坚档 (8K) 深度复核本题</button></div>':'';
+ $('detail').innerHTML=badge('解答','blue')+routeBadge(v.route)+(isLim?' '+badge('⚠️ 达 Token 上限','warn-strong'):'')+'<h2>'+esc(v.q)+'</h2>'+limBanner+finalLine(v.answer||({failed:'未生成答案',cancelled:'已取消',running:runningHint(v.route),waiting:'任务已排队…'}[v.state]||''))+rerunFoot+(v.state==='running'||v.state==='waiting'?'<button class="space" data-cancel="'+v.id+'">停止解答</button>':'')+(v.sources||[]).filter(x=>x.study_note).map(x=>'<div class="explain"><b>复习笔记</b>　'+button(x.id,'查看出处')+'<p>'+esc(x.study_note)+'</p></div>').join('')+'<div class="source"><h3>送入模型的资料</h3>'+refs(v.sources)+'<p class="muted">模型读取文字摘录。图题请补充控制流、掩码或代码，遇到矛盾请核对原页。</p></div>'
 }
 async function detail(id,push=true){
  if(!id)return;let my=++idx;
@@ -439,6 +443,14 @@ document.addEventListener('click',async e=>{
  if(d.star){saves=toggle(saves,d.star);storage.put('favorites',saves);t.textContent=saves.includes(d.star)?'★ 已收藏':'☆ 收藏';return}
  if(d.at){let v=document.querySelector('#detail video'),a=d.at.split(':');v.currentTime=+a[0]*60+ +a[1];v.scrollIntoView({block:'center'});return v.play().catch(err=>{if(err.name!=='AbortError')tell('请点播放器的播放按钮继续。')})}
  if(d.cancel){accept(await api('cancel',{id:d.cancel},true));return}
+ if(d.rerun){
+  const prof=d.rprof||'INKLING_MED';
+  const snap=await api('rerun',{id:d.rerun,profile:prof,unlimit_tokens:true},true);
+  if(snap.batch_id){if(window.refreshBatchBoard)await window.refreshBatchBoard(snap);const single=await api('tasks',{id:d.rerun});taskId=d.rerun;accept(single)}
+  else{taskId=d.rerun;accept(snap)}
+  tell(prof==='INKLING_OFF'?'已放开 Token 上限 (8192) 重新解答本题…':'已切换 🧠 攻坚档 + 放开上限 (8192) 深度重跑本题…');
+  return
+ }
  if(t.id==='openSheet'&&currentGuide){
   if(guideText!==$('q').value.trim()||guideShared!==($('sharedCtx')?.value||'').trim())return tell('题面已更改，请先重新检索。');
   currentCalc=currentGuide.tool;view('calc');fillFromStem(currentGuide);return

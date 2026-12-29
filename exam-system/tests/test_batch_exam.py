@@ -333,6 +333,46 @@ class BatchExamPipelineTests(unittest.TestCase):
 
             st_res = invoke_handler("GET", f"/api/batch/status?batch_id={run_bid}")
             self.assertEqual(st_res["total"], 2)
+            self.assertIn("token_limited", st_res)
+
+            # Simulate Q2 finishing with token_limited=1 ("最终答案 待核对") and test Pass-2 unlocked batch rerun
+            q2_id = sub_res["items"][1]["id"]
+            with answers.guard:
+                answers.db.execute(
+                    "UPDATE replies SET state='done', body='推导截断\n最终答案 待核对', route='inkling_off', token_limited=1 WHERE task=?",
+                    (q2_id,),
+                )
+            lim_snap = invoke_handler("GET", f"/api/batch/status?batch_id={run_bid}")
+            self.assertEqual(lim_snap["token_limited"], 1)
+            self.assertTrue(lim_snap["items"][1]["tokenLimited"])
+
+            rerun_snap = invoke_handler("POST", "/api/batch/rerun_limited", {
+                "batch_id": run_bid,
+                "profile": "INKLING_MED",
+                "unlimit_tokens": True,
+            })
+            self.assertEqual(rerun_snap["token_limited"], 0)
+            self.assertEqual(rerun_snap["waiting"], 1)
+            self.assertTrue(answers.task_contexts[q2_id].get("unlimit_tokens"))
+            self.assertEqual(answers.task_contexts[q2_id].get("profile"), "INKLING_MED")
+
+            # Also verify single-question /api/rerun endpoint
+            with answers.guard:
+                answers.db.execute(
+                    "UPDATE replies SET state='done', body='已完成\n最终答案 ABD', route='inkling_off', token_limited=0 WHERE task=?",
+                    (q2_id,),
+                )
+            with answers.work_cond:
+                answers.work_deque.clear()
+            single_rerun = invoke_handler("POST", "/api/rerun", {
+                "id": q2_id,
+                "profile": "INKLING_OFF",
+                "unlimit_tokens": True,
+            })
+            self.assertEqual(single_rerun["batch_id"], run_bid)
+            self.assertEqual(answers.task_contexts[q2_id].get("profile"), "INKLING_OFF")
+            self.assertTrue(answers.task_contexts[q2_id].get("unlimit_tokens"))
+
             invoke_handler("POST", "/api/batch/cancel", {"batch_id": run_bid})
         finally:
             with answers.work_cond:

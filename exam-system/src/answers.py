@@ -40,7 +40,8 @@ CREATE TABLE replies(
  batch_id TEXT NOT NULL DEFAULT '',
  q_label TEXT NOT NULL DEFAULT '',
  pages TEXT NOT NULL DEFAULT '',
- past_hint TEXT NOT NULL DEFAULT ''
+ past_hint TEXT NOT NULL DEFAULT '',
+ token_limited INTEGER NOT NULL DEFAULT 0
 );
 """)
 busy = ('waiting', 'running')
@@ -123,7 +124,7 @@ def snapshot(selected=''):
         if row is None:
             return dict(history=[], item=None)
         recent = db.execute(
-            'SELECT task id,title q,state,record_id recordId,body answer,batch_id batchId,q_label qLabel '
+            'SELECT task id,title q,state,record_id recordId,body answer,batch_id batchId,q_label qLabel,token_limited tokenLimited '
             'FROM replies ORDER BY sequence DESC LIMIT 250'
         )
         info = dict(
@@ -131,6 +132,7 @@ def snapshot(selected=''):
             route=row['route'], answer=row['body'], seconds=row['seconds'],
             sources=json.loads(row['sources']), batchId=row['batch_id'],
             qLabel=row['q_label'], pages=row['pages'],
+            tokenLimited=bool(row['token_limited']),
         )
         if row['state'] == 'running':
             info['seconds'] = round(time.monotonic() - row['started'], 1)
@@ -141,20 +143,24 @@ def snapshot(selected=''):
 
 def batch_snapshot(batch_id: str) -> dict:
     if not batch_id:
-        return dict(batch_id='', total=0, done=0, running=0, waiting=0, failed=0, cancelled=0, items=[])
+        return dict(batch_id='', total=0, done=0, running=0, waiting=0, failed=0, cancelled=0, token_limited=0, items=[])
     with guard:
         rows = db.execute(
-            "SELECT task,record_id,title,body,state,route,started,seconds,q_label,pages,past_hint "
+            "SELECT task,record_id,title,body,state,route,started,seconds,q_label,pages,past_hint,token_limited "
             "FROM replies WHERE batch_id=? ORDER BY sequence ASC",
             (batch_id,),
         ).fetchall()
         counts = {'done': 0, 'running': 0, 'waiting': 0, 'failed': 0, 'cancelled': 0}
+        limited_cnt = 0
         items = []
         now = time.monotonic()
         for idx, r in enumerate(rows, start=1):
             st = r['state']
             if st in counts:
                 counts[st] += 1
+            is_lim = bool(r['token_limited'])
+            if st == 'done' and is_lim:
+                limited_cnt += 1
             sec = round(now - r['started'], 1) if st == 'running' else r['seconds']
             past_obj = None
             if r['past_hint']:
@@ -175,10 +181,12 @@ def batch_snapshot(batch_id: str) -> dict:
                 'pick': extract_short_pick(r['body'], st),
                 'seconds': sec,
                 'past': past_obj,
+                'tokenLimited': is_lim,
             })
         return {
             'batch_id': batch_id,
             'total': len(items),
+            'token_limited': limited_cnt,
             **counts,
             'items': items,
         }
@@ -269,8 +277,8 @@ def prioritize(key: str, batch_id: str = '') -> dict:
     return batch_snapshot(batch_id) if batch_id else snapshot(key)
 
 
-def rerun_in_place(key: str, profile: str = 'INKLING_MED', selection=None) -> dict:
-    """Re-run an existing batch item (e.g. upgrading a disputed item to Medium thinking) at top priority."""
+def rerun_in_place(key: str, profile: str = 'INKLING_MED', unlimit_tokens: bool = True, selection=None) -> dict:
+    """Re-run an existing single or batch item (e.g. Pass-2 unlocked 8K tokens or Medium thinking) at top priority."""
     with work_cond:
         row = db.execute("SELECT * FROM replies WHERE task=?", (key,)).fetchone()
         if not row:
@@ -282,15 +290,51 @@ def rerun_in_place(key: str, profile: str = 'INKLING_MED', selection=None) -> di
             raise ValueError("该题原始检索上下文已释放，请点开题目后重新提交。")
         if profile:
             orig_ctx['profile'] = profile
+        orig_ctx['unlimit_tokens'] = bool(unlimit_tokens)
         task_contexts[key] = orig_ctx
         db.execute(
-            "UPDATE replies SET state='waiting', body='', route='', started=0, seconds=0 WHERE task=?",
+            "UPDATE replies SET state='waiting', body='', route='', started=0, seconds=0, token_limited=0 WHERE task=?",
             (key,),
         )
         work_deque.appendleft((key, orig_ctx, selection or providers.offline_settings()))
         work_cond.notify()
         bid = row['batch_id']
     return batch_snapshot(bid) if bid else snapshot(key)
+
+
+def rerun_batch_limited(batch_id: str, profile: str = 'INKLING_MED', unlimit_tokens: bool = True, selection=None) -> dict:
+    """Enqueue all token-limited (or failed/unresolved) items in a batch for Pass-2 unlocked rerun."""
+    if not batch_id:
+        raise ValueError("缺少批量任务编号。")
+    with work_cond:
+        rows = db.execute(
+            "SELECT task,state,body,token_limited FROM replies WHERE batch_id=? ORDER BY sequence ASC",
+            (batch_id,),
+        ).fetchall()
+        targets = []
+        for r in rows:
+            if r['state'] in busy:
+                continue
+            if r['token_limited'] or r['state'] == 'failed' or (r['body'] or '').rstrip().endswith('最终答案 待核对'):
+                orig_ctx = dict(task_contexts.get(r['task']) or {})
+                if orig_ctx.get('context'):
+                    if profile:
+                        orig_ctx['profile'] = profile
+                    orig_ctx['unlimit_tokens'] = bool(unlimit_tokens)
+                    task_contexts[r['task']] = orig_ctx
+                    targets.append((r['task'], orig_ctx))
+        if not targets:
+            raise ValueError("当前批次没有触及 Token 上限或待核对的题目。")
+        sel = selection or providers.offline_settings()
+        for tkey, _ in targets:
+            db.execute(
+                "UPDATE replies SET state='waiting', body='', route='', started=0, seconds=0, token_limited=0 WHERE task=?",
+                (tkey,),
+            )
+        for tkey, tctx in reversed(targets):
+            work_deque.appendleft((tkey, tctx, sel))
+        work_cond.notify()
+    return batch_snapshot(batch_id)
 
 
 def _abort_running_engine(route: str):
@@ -352,7 +396,7 @@ def process(key, ctx, selection):
         row = db.execute("SELECT title FROM replies WHERE task=? AND state='waiting'", (key,)).fetchone()
         if not row:
             return
-        db.execute("UPDATE replies SET state='running', started=? WHERE task=?", (start, key))
+        db.execute("UPDATE replies SET state='running', started=?, token_limited=0 WHERE task=?", (start, key))
 
     def update(event):
         with guard:
@@ -363,17 +407,23 @@ def process(key, ctx, selection):
                 db.execute("UPDATE replies SET sources=? WHERE task=?", (json.dumps(event['sources'], ensure_ascii=False), key))
             if event.get('route'):
                 db.execute("UPDATE replies SET route=?,body='' WHERE task=?", (event['route'], key))
+            if 'token_limited' in event:
+                db.execute("UPDATE replies SET token_limited=? WHERE task=?", (int(bool(event['token_limited'])), key))
             if 'partial' in event:
                 db.execute("UPDATE replies SET body=? WHERE task=?", (event['partial'], key))
 
     try:
-        d = {k: ctx[k] for k in ('directive', 'brief', 'spec', 'fallback', 'gemm', 'shared_ctx', 'image_data', 'profile') if k in ctx}
+        d = {
+            k: ctx[k]
+            for k in ('directive', 'brief', 'spec', 'fallback', 'gemm', 'shared_ctx', 'image_data', 'profile', 'unlimit_tokens')
+            if k in ctx
+        }
         conf = selection if selection == providers.current() else providers.offline_settings()
         result = engine.generate(d, row['title'], ctx['context'], update, conf=conf)
         with guard:
             db.execute(
-                "UPDATE replies SET state='done', body=?,route=?,seconds=? WHERE task=? AND state='running'",
-                (result, d['route'], round(time.monotonic() - start, 1), key),
+                "UPDATE replies SET state='done', body=?,route=?,seconds=?,token_limited=? WHERE task=? AND state='running'",
+                (result, d['route'], round(time.monotonic() - start, 1), int(bool(d.get('token_limited'))), key),
             )
     except Cancelled:
         pass

@@ -261,7 +261,7 @@ class OMLXServerManager:
                 {"role": "system", "content": system_msg},
                 {"role": "user", "content": user_msg},
             ],
-            "reasoning_effort": "off",
+            "reasoning_effort": "none",
             "chat_template_kwargs": {"enable_thinking": False},
             "temperature": 0,
             "max_tokens": max_tokens,
@@ -290,12 +290,24 @@ class OMLXServerManager:
         max_tokens: int = 1200,
         image_data_url: str = "",
         notify=None,
+        unlimit_tokens: bool = False,
     ) -> dict:
         """Stream chat completion from Inkling-2-Mini (supports Off/Medium thinking + BF16 Vision)."""
         mid = self.ensure_started()
         spec = PROFILES.get(profile_id, PROFILES["INKLING_OFF"])
         thinking_on = bool(spec["thinking"])
-        eff_max = max(max_tokens + 2600, 3400) if thinking_on else max_tokens
+        if unlimit_tokens:
+            eff_max = 8192
+        elif thinking_on:
+            eff_max = max(max_tokens + 3000, 4200)
+        else:
+            # Scheme 1: give INKLING_OFF enough headroom (2200 single / 2600 multi) for spontaneous scratchpad thinking
+            if max_tokens <= 950:
+                eff_max = 2200
+            elif max_tokens <= 1100:
+                eff_max = 2600
+            else:
+                eff_max = max(max_tokens + 1300, 2800)
 
         if image_data_url and image_data_url.startswith("data:image/"):
             user_content = [
@@ -382,14 +394,21 @@ class OMLXServerManager:
                         n_c = reasoning_chars or len(full_vis)
                         notify({"partial": f"🧠 Inkling 2 Mini 正在深度思考推演中（已推演 {n_c} 字）…"})
 
-            final_text = "".join(content_parts)
+            raw_full = "".join(content_parts)
+            inline_think = ""
+            if "<think>" in raw_full:
+                after_open = raw_full.split("<think>", 1)[1]
+                inline_think = after_open.split("</think>", 1)[0]
+            total_think_chars = reasoning_chars or len(inline_think)
+            final_text = raw_full
             if "</think>" in final_text:
                 final_text = final_text.split("</think>")[-1]
             final_text = final_text.split("<think>")[0].strip()
             return {
                 "content": final_text,
                 "stopped_limit": finish_reason == "length",
-                "reasoning_chars": reasoning_chars,
+                "reasoning_chars": total_think_chars,
+                "max_tokens": eff_max,
             }
         finally:
             conn.close()

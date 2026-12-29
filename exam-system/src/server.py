@@ -79,7 +79,11 @@ class Handler(BaseHTTPRequestHandler):
    if path=='/api/batch/cancel' and self.command=='POST':
     return self.send(answers.cancel_batch(str(d.get('batch_id',''))))
    if path=='/api/batch/rerun_one' and self.command=='POST':
-    return self.send(answers.rerun_in_place(str(d.get('id','')),str(d.get('profile','INKLING_MED'))))
+    return self.send(answers.rerun_in_place(str(d.get('id','')),str(d.get('profile','INKLING_MED')),unlimit_tokens=bool(d.get('unlimit_tokens',True))))
+   if path=='/api/batch/rerun_limited' and self.command=='POST':
+    return self.send(answers.rerun_batch_limited(str(d.get('batch_id','')),str(d.get('profile','INKLING_MED')),unlimit_tokens=bool(d.get('unlimit_tokens',True))))
+   if path=='/api/rerun' and self.command=='POST':
+    return self.send(answers.rerun_in_place(str(d.get('id','')),str(d.get('profile','INKLING_MED')),unlimit_tokens=bool(d.get('unlimit_tokens',True))))
    if path=='/api/batch/submit' and self.command=='POST':
     items_in=[x for x in (d.get('questions') or []) if isinstance(x,dict) and x.get('enabled',True) is not False and str(x.get('text','')).strip()]
     if not items_in:raise ValueError('请至少勾选一道需要解答的题目。')
@@ -158,6 +162,7 @@ class Handler(BaseHTTPRequestHandler):
      if shared_ctx:ctx['shared_ctx']=shared_ctx
      if image_data:ctx['image_data']=image_data
      if profile:ctx['profile']=profile
+     if d.get('unlimit_tokens'):ctx['unlimit_tokens']=True
      if ctx['rule'] and not force:
       return self.send(dict(direct=ctx['rule']))
      if not ctx['context']:ctx['context']='未检索到直接依据，请标明不确定。'

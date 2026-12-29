@@ -867,22 +867,28 @@
     board.hidden = false;
     const pct = Math.round((snap.done / Math.max(1, snap.total)) * 100);
     const activeCnt = snap.running + snap.waiting;
+    const limCnt = Number(snap.token_limited ?? snap.items.filter(x => x.state === 'done' && x.tokenLimited).length);
 
     const cellsHtml = snap.items.map(it => {
-      const stCls = it.state === 'done' ? 'done' : (it.state === 'running' ? 'running' : (it.state === 'failed' ? 'failed' : ''));
+      const isLim = it.state === 'done' && Boolean(it.tokenLimited);
+      const stCls = isLim ? 'limited' : (it.state === 'done' ? 'done' : (it.state === 'running' ? 'running' : (it.state === 'failed' ? 'failed' : '')));
       const curActive = (typeof active === 'string' && active === '@' + it.id) ? 'active' : '';
       const shortAns = it.state === 'done'
-        ? (it.pick === '主观/代码' ? '✓' : it.pick)
+        ? (isLim ? (it.pick === '待核对' ? '⚠️超限' : it.pick + '⚠️') : (it.pick === '主观/代码' ? '✓' : it.pick))
         : (it.state === 'running' ? '🔄' : (it.state === 'waiting' ? '…' : '×'));
-      const warnDot = it.past?.warn ? '⚠️' : '';
-      return `<button type="button" class="bsheet-cell ${stCls} ${curActive}" data-bopen="${escHtml(it.id)}" title="点击查看第 ${escHtml(it.label)} 题完整解析与课件依据">
+      const warnDot = (!isLim && it.past?.warn) ? '⚠️' : '';
+      const tipExtra = isLim ? '（⚠️ 已触及首轮 Token 上限，建议二轮放开上限或用攻坚档重跑）' : '';
+      return `<button type="button" class="bsheet-cell ${stCls} ${curActive}" data-bopen="${escHtml(it.id)}" title="点击查看第 ${escHtml(it.label)} 题完整解析与课件依据${tipExtra}">
         <span>#${escHtml(it.label)}</span><strong>${escHtml(shortAns)}${warnDot}</strong>
       </button>`;
     }).join('');
 
     const rowsHtml = snap.items.map(it => {
+      const isLim = it.state === 'done' && Boolean(it.tokenLimited);
       const stateBadge = {
-        done: `<span class="bpick-pill ${it.past?.warn ? 'warn' : ''}">${escHtml(it.pick || '已完成')}</span>`,
+        done: isLim
+          ? `<span class="bpick-pill limited">${escHtml(it.pick === '待核对' ? '⚠️ 达上限待重跑' : it.pick + ' · ⚠️触顶')}</span>`
+          : `<span class="bpick-pill ${it.past?.warn ? 'warn' : ''}">${escHtml(it.pick || '已完成')}</span>`,
         running: '<span class="tag blue">🔄 正在推演…</span>',
         waiting: '<span class="tag gray">排队中</span>',
         failed: '<span class="tag gold">未完成</span>',
@@ -897,7 +903,7 @@
         ? `${escHtml(routeShortName(it.route))} · ${it.seconds || 0}s`
         : escHtml(routeShortName(it.route));
 
-      return `<tr>
+      return `<tr class="${isLim ? 'brow-limited' : ''}">
         <td><b>#${escHtml(it.label)}</b> ${it.pages ? `<small class="muted">${escHtml(it.pages)}</small>` : ''}</td>
         <td style="max-width:340px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="${escHtml(it.q)}">${escHtml(it.qPreview)}</td>
         <td>${stateBadge}</td>
@@ -907,7 +913,8 @@
           <div class="line tight">
             <button type="button" class="mini-btn" data-bopen="${escHtml(it.id)}">查看解析</button>
             ${it.state === 'waiting' ? `<button type="button" class="mini-btn" data-bprio="${escHtml(it.id)}" title="插队到下一题立即优先解答">⚡ 优先算</button>` : ''}
-            ${['done', 'failed', 'cancelled'].includes(it.state) ? `<button type="button" class="mini-btn" data-brerun="${escHtml(it.id)}" title="单独用 Inkling 2 Mini 攻坚档 (Medium) 深度思考重跑本题">🧠 攻坚重跑</button>` : ''}
+            ${['done', 'failed', 'cancelled'].includes(it.state) ? `<button type="button" class="mini-btn ${isLim ? 'warn-btn' : ''}" data-brerun="${escHtml(it.id)}" data-bprof="INKLING_MED" title="使用 Inkling 2 Mini 攻坚档 (Medium) 并放开 8192 Token 上限深度重跑">🧠 攻坚重跑</button>` : ''}
+            ${isLim ? `<button type="button" class="mini-btn" data-brerun="${escHtml(it.id)}" data-bprof="INKLING_OFF" title="保持极速档但放开至 8192 Token 上限重跑">🔓 放开上限</button>` : ''}
           </div>
         </td>
       </tr>`;
@@ -918,9 +925,11 @@
         <div>
           <b>📊 整卷独立上下文批量答题卡</b>
           <span class="tag ${activeCnt ? 'blue' : ''}" style="margin-left:6px">已完成 ${snap.done} / ${snap.total} 题 (${pct}%)</span>
+          ${limCnt > 0 ? `<span class="tag warn-strong" style="margin-left:6px">⚠️ ${limCnt} 题达上限待二轮重跑</span>` : ''}
           ${snap.running ? `<small class="muted" style="margin-left:6px">正在解答 ${snap.running} 题 · 待排 ${snap.waiting} 题（每题独立上下文，点击题号即可边算边看）</small>` : '<small class="muted" style="margin-left:6px">全部队列执行完毕，点击任意题号核对完整推导与原版 PPT</small>'}
         </div>
         <div class="line tight">
+          ${limCnt > 0 ? `<button type="button" class="mini-btn warn-btn" id="btnRerunAllLimited" title="一键把所有触及 Token 上限的题目切换至攻坚档并放开 8192 Token 上限重跑">🚀 二轮攻坚重跑超限题 (${limCnt})</button>` : ''}
           <button type="button" class="mini-btn" id="btnCopyBatchMd">📋 复制答案汇总</button>
           <button type="button" class="mini-btn" id="btnReopenBatchModal">📂 拆题台 / 加页</button>
           ${activeCnt ? '<button type="button" class="mini-btn danger" id="btnCancelBatchRun">⏹ 停止排队</button>' : ''}
@@ -955,12 +964,27 @@
     board.querySelectorAll('[data-brerun]').forEach(btn => {
       btn.onclick = async () => {
         const tid = btn.dataset.brerun;
-        const nextSnap = await batchApi('rerun_one', {id: tid, profile: 'INKLING_MED'});
+        const prof = btn.dataset.bprof || 'INKLING_MED';
+        const nextSnap = await batchApi('rerun_one', {id: tid, profile: prof, unlimit_tokens: true});
         lastBatchSnap = nextSnap;
         renderBatchBoard(nextSnap);
-        toast('已使用 🧠 Inkling 2 Mini · 攻坚档 (Medium) 插队重跑本题');
+        toast(prof === 'INKLING_OFF'
+          ? '已放开 Token 上限 (8192) 插队重跑本题'
+          : '已切换 🧠 Inkling 2 Mini · 攻坚档 + 放开上限 (8192) 插队重跑本题');
       };
     });
+    if ($('btnRerunAllLimited')) {
+      $('btnRerunAllLimited').onclick = async () => {
+        try {
+          const nextSnap = await batchApi('rerun_limited', {batch_id: activeRunBatchId, profile: 'INKLING_MED', unlimit_tokens: true});
+          lastBatchSnap = nextSnap;
+          renderBatchBoard(nextSnap);
+          toast('已将全部超限题切换至 🧠 攻坚档 + 放开上限 (8192) 队列重跑！');
+        } catch (err) {
+          toast(err.message || '批量重跑启动失败');
+        }
+      };
+    }
     if ($('btnToggleBatchTable')) {
       $('btnToggleBatchTable').onclick = () => {
         batchTableCollapsed = !batchTableCollapsed;
@@ -988,7 +1012,8 @@
           '|---|---|---|---|---|',
           ...lastBatchSnap.items.map(it => {
             const pm = it.past ? `${it.past.ans_raw}${it.past.warn ? ' (⚠️需辨析)' : ''}` : '-';
-            return `| #${it.label} | ${it.pages || '-'} | **${it.pick || it.state}** | ${pm} | ${routeShortName(it.route)} (${it.seconds || 0}s) |`;
+            const pickDisp = it.tokenLimited ? `${it.pick || it.state} (⚠️达Token上限)` : (it.pick || it.state);
+            return `| #${it.label} | ${it.pages || '-'} | **${pickDisp}** | ${pm} | ${routeShortName(it.route)} (${it.seconds || 0}s) |`;
           })
         ];
         const md = lines.join('\n');
@@ -1015,6 +1040,12 @@
       batchPollBusy = false;
     }
   }
+
+  window.refreshBatchBoard = async function(nextSnap){
+    if (!activeRunBatchId) return;
+    lastBatchSnap = nextSnap || await batchApi('status?' + new URLSearchParams({batch_id: activeRunBatchId}));
+    renderBatchBoard(lastBatchSnap);
+  };
 
   refreshEngineStatus();
   setInterval(refreshEngineStatus, 4000);

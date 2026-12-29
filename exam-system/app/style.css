@@ -85,3 +85,12 @@
 .btable tr:hover{background:#f3faf8}
 .bpick-pill{display:inline-block;font-weight:700;font-size:14px;padding:2px 9px;border-radius:6px;background:#e6f7f2;color:#065f46;letter-spacing:1px}
 .bpick-pill.warn{background:#fef3c7;color:#92400e}
+.bpick-pill.limited{background:#ffedd5;color:#c2410c;border:1px solid #fdba74}
+.bsheet-cell.limited{background:#fff7ed;border-color:#f97316;color:#c2410c;font-weight:700}
+.brow-limited{background:#fffaf5}
+.tag.warn-strong{background:#ffedd5;color:#c2410c;border:1px solid #fdba74}
+.mini-btn.warn-btn{background:#fff7ed;color:#c2410c;border-color:#fb923c;font-weight:650}
+.mini-btn.warn-btn:hover{background:#ffedd5;color:#9a3412;border-color:#ea580c}
+.limit-alert{background:#fff7ed;border:1.5px solid #fb923c;border-radius:10px;padding:12px 15px;margin:10px 0 12px;color:#9a3412;line-height:1.65}
+.pickline.warn{background:#fff7ed;border-top-color:#fdba74;color:#c2410c}
+.pickline.warn strong{font-size:18px;letter-spacing:1px}
